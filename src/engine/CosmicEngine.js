@@ -58,9 +58,9 @@ export class CosmicEngine {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-      0.42,
-      0.55,
-      0.80
+      0.32,
+      0.48,
+      0.85
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -428,6 +428,7 @@ export class CosmicEngine {
       oortTideBoost: this.state.oortTideBoost,
       distToFocus,
       focusedRadius,
+      logScale: S,
     });
 
     this.milkyWayRig.update(this.elapsedTime, {

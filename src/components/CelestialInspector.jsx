@@ -173,7 +173,7 @@ export function CelestialInspector({
                   </button>
                 </div>
                 <div className="toggle-row">
-                  <span>Parker Spiral & Solar Wind</span>
+                  <span>Solar Flames & Corona Volume</span>
                   <button
                     type="button"
                     className={`toggle-switch ${settings.showSolarWind ? 'on' : ''}`}

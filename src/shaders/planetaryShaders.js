@@ -1068,9 +1068,9 @@ export const cosmicPointVertexShader = /* glsl */ `
     vColor = aColor;
     vAlpha = aAlpha;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(0.05, -mvPos.z);
+    float dist = max(0.5, -mvPos.z);
     float ptSize = aSize * uScaleFactor * uPixelRatio / dist;
-    gl_PointSize = clamp(ptSize, uMinSize, uMaxSize);
+    gl_PointSize = clamp(ptSize, uMinSize * uPixelRatio, uMaxSize * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -1078,19 +1078,41 @@ export const cosmicPointVertexShader = /* glsl */ `
 export const cosmicPointFragmentShader = /* glsl */ `
   uniform float uExposure;
   uniform float uGroupOpacity;
+  uniform float uSharpness;
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
-    vec2 cxy = 2.0 * gl_PointCoord - 1.0;
-    float r2 = dot(cxy, cxy);
-    if (r2 > 1.0) discard;
-    float core = exp(-r2 * 6.8);
-    float halo = exp(-r2 * 2.2) * 0.42;
-    float edge = 1.0 - smoothstep(0.66, 1.0, sqrt(r2));
-    float intensity = (core + halo) * edge;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float r2 = dot(p, p);
+    if (r2 > 0.25) discard;
+    float d = sqrt(r2);
+    // Razor-sharp Gaussian pinpoint stellar PSF (zero bloated fuzzballs!)
+    float core = exp(-r2 * uSharpness);
+    float edge = smoothstep(0.5, 0.24, d);
+    float alpha = clamp(core * edge * vAlpha * uGroupOpacity, 0.0, 1.0);
+    if (alpha < 0.008) discard;
+    vec3 whiteCore = mix(vColor, vec3(1.0, 0.99, 0.96), exp(-r2 * 55.0) * 0.55);
+    gl_FragColor = vec4(whiteCore * uExposure, alpha);
+  }
+`;
+
+// Dedicated foreground Airy-spike star shader for Hipparcos / Local Stars
+export const foregroundStarFragmentShader = /* glsl */ `
+  uniform float uExposure;
+  uniform float uGroupOpacity;
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
+    if (d > 0.5) discard;
+    float r2 = dot(p, p);
+    float gaussian = exp(-r2 * 42.0);
+    float spike = (exp(-abs(p.x) * 34.0) * exp(-abs(p.y) * 5.5) + exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 5.5)) * 0.22;
+    float intensity = (gaussian + spike * smoothstep(0.48, 0.0, d)) * smoothstep(0.5, 0.26, d);
     float alpha = clamp(intensity * vAlpha * uGroupOpacity, 0.0, 1.0);
     if (alpha < 0.008) discard;
-    vec3 hotCore = mix(vColor, vec3(1.0, 0.98, 0.95), core * 0.45);
-    gl_FragColor = vec4(hotCore * intensity * uExposure, alpha);
+    vec3 col = mix(vColor, vec3(1.0, 0.99, 0.96), smoothstep(0.20, 0.0, d));
+    gl_FragColor = vec4(col * 1.15 * uExposure, alpha);
   }
 `;

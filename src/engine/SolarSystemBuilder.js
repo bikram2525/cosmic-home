@@ -653,11 +653,12 @@ export function createSolarSystemRig(registerLabel) {
   oortGeo.setAttribute('aAlpha', new THREE.BufferAttribute(oAlpha, 1));
   const oortUniforms = {
     uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
-    uScaleFactor: { value: 42.0 },
+    uScaleFactor: { value: 28.0 },
     uMinSize: { value: 1.0 },
-    uMaxSize: { value: 4.5 },
+    uMaxSize: { value: 3.4 },
+    uSharpness: { value: 38.0 },
     uExposure,
-    uGroupOpacity: uSolarOpacity,
+    uGroupOpacity: { value: 0.0 },
   };
   const oortPoints = new THREE.Points(
     oortGeo,
@@ -751,11 +752,19 @@ export function createSolarSystemRig(registerLabel) {
         oortTideBoost = 1.0,
         distToFocus = 25,
         focusedRadius = 0.5,
+        logScale = -3.65,
       } = options;
 
       uTime.value = elapsed;
       uSolarOpacity.value = solarOpacity;
       uExposure.value = exposure;
+
+      // Fade Heliopause & Oort Cloud smoothly ONLY as camera pulls out beyond Kuiper Belt (S > -2.5)
+      const outerFade = THREE.MathUtils.smoothstep(logScale, -2.5, -1.4);
+      heliopauseMesh.visible = outerFade > 0.02;
+      helioUniforms.uOpacity.value = 0.55 * solarOpacity * outerFade;
+      oortPoints.visible = outerFade > 0.02;
+      oortUniforms.uGroupOpacity.value = solarOpacity * outerFade;
 
       sunRig.update(dt, elapsed, spd, camera, exposure, showSolarWind, solarOpacity);
       sunRig.photosphere.getWorldPosition(uSunPos.value);
