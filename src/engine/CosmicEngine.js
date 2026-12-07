@@ -20,10 +20,6 @@ import { createCosmicScaleWebRig } from './CosmicScaleWebBuilder.js';
 import { createMilkyWayAndLocalBubbleRig } from './MilkyWayBuilder.js';
 import { createSolarSystemRig } from './SolarSystemBuilder.js';
 
-/**
- * Compute smooth logarithmic crossfade weights across hierarchical scenes so zooming
- * across 26 orders of magnitude feels unbroken, fluid, and jitter-free.
- */
 function smoothWindow(x, min, max, fade = 0.65) {
   const inUp = THREE.MathUtils.smoothstep(x, min - fade, min + fade * 0.5);
   const outDown = 1.0 - THREE.MathUtils.smoothstep(x, max - fade * 0.5, max + fade);
@@ -31,8 +27,9 @@ function smoothWindow(x, min, max, fade = 0.65) {
 }
 
 export class CosmicEngine {
-  constructor(container, onTelemetry) {
+  constructor(container, labelsContainer, onTelemetry) {
     this.container = container;
+    this.labelsContainer = labelsContainer;
     this.onTelemetry = onTelemetry;
     this.disposed = false;
 
@@ -48,55 +45,62 @@ export class CosmicEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.02;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x020308);
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.02, 50000);
 
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.02, 50000);
+    this.scene.add(this._createInfiniteStarSphere());
 
-    // Subtle deep background starfield sphere fixed at infinity
-    const bgStars = this._createInfiniteStarSphere();
-    this.scene.add(bgStars);
-
-    // Post-processing half-res bloom tuned cleanly for solar prominence fire & galactic bar
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-      0.48,
+      0.42,
       0.55,
-      0.78
+      0.80
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    // Build all 7 Cosmic Hierarchical Rigs
-    this.solarSystemRig = createSolarSystemRig();
-    this.milkyWayRig = createMilkyWayAndLocalBubbleRig();
-    this.cosmicWebRig = createCosmicScaleWebRig();
+    // Floating HUD Label Registry (zero React churn!)
+    this._labels = [];
+    const registerLabel = (text, object3d, kind = 'star', priority = 50, domain = 'global') => {
+      if (!this.labelsContainer) return;
+      const el = document.createElement('div');
+      el.className = `space-label ${kind}`;
+      el.textContent = text;
+      this.labelsContainer.appendChild(el);
+      this._labels.push({ el, object3d, priority, domain, kind });
+    };
 
-    // Tilted wrapper for Solar System so in Level 5 (Local Bubble) its 60.2° ecliptic tilt is physical!
+    const regSolar = (t, o, k, p) => registerLabel(t, o, k, p, 'solar');
+    const regMW = (t, o, k, p) => registerLabel(t, o, k, p, k === 'local-star' || k === 'nebula' ? 'local' : 'mw');
+    const regWeb = (t, o, k, p) => registerLabel(t, o, k, p, 'web');
+
+    this.solarSystemRig = createSolarSystemRig(regSolar);
+    this.milkyWayRig = createMilkyWayAndLocalBubbleRig(regMW);
+    this.cosmicWebRig = createCosmicScaleWebRig(regWeb);
+
     this.solarSystemWrapper = new THREE.Group();
     this.solarSystemWrapper.add(this.solarSystemRig.root);
     this.scene.add(this.solarSystemWrapper);
-
     this.scene.add(this.milkyWayRig.localBubbleRoot);
     this.scene.add(this.milkyWayRig.mwRoot);
     this.scene.add(this.cosmicWebRig.localGroupRoot);
     this.scene.add(this.cosmicWebRig.superclusterRoot);
     this.scene.add(this.cosmicWebRig.cosmicWebRoot);
 
-    // Simulation & Camera State
     this.state = {
-      logScale: -4.45,
-      targetLogScale: -4.45,
-      yaw: 0.62,
-      pitch: 0.38,
-      targetYaw: 0.62,
-      targetPitch: 0.38,
-      targetBodyId: 'earth',
+      logScale: -3.65,
+      targetLogScale: -3.65,
+      yaw: 0.65,
+      pitch: 0.42,
+      targetYaw: 0.65,
+      targetPitch: 0.42,
+      targetBodyId: 'sun',
       nightSkyMode: false,
       paused: false,
       timeScale: 1.0,
@@ -106,16 +110,14 @@ export class CosmicEngine {
       showFermiBubbles: true,
       showNfwHalo: true,
       hollowCore: false,
-      showZodiacalDust: true,
       showCmbDipole: false,
+      showLabels: true,
       darkEnergyFactor: 1.0,
       emitterStrength: 0.0,
-      emitterRadiusAU: 2.77,
       oortTideBoost: 1.0,
       tourMode: false,
     };
 
-    this.simYears = 0;
     this.elapsedTime = 0;
     this._lastTime = performance.now();
     this._fpsAccum = 0;
@@ -123,12 +125,12 @@ export class CosmicEngine {
     this._currentFps = 60;
     this._lastTelemetryPush = 0;
 
-    // Pre-allocated scratch vectors (zero frame GC overhead)
     this._targetWorldPos = new THREE.Vector3();
     this._earthPos = new THREE.Vector3();
     this._mwCenterPos = new THREE.Vector3();
     this._desiredCamPos = new THREE.Vector3();
     this._lookAtPos = new THREE.Vector3();
+    this._projVec = new THREE.Vector3();
 
     this._bindEvents();
     this._animate();
@@ -146,7 +148,7 @@ export class CosmicEngine {
       pos[i * 3 + 0] = r * sq * Math.cos(th);
       pos[i * 3 + 1] = r * u;
       pos[i * 3 + 2] = r * sq * Math.sin(th);
-      const b = 0.25 + Math.random() * 0.65;
+      const b = 0.22 + Math.random() * 0.62;
       col[i * 3 + 0] = b * 0.9;
       col[i * 3 + 1] = b * 0.94;
       col[i * 3 + 2] = b;
@@ -156,7 +158,7 @@ export class CosmicEngine {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     return new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ size: 14, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false })
+      new THREE.PointsMaterial({ size: 12, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false })
     );
   }
 
@@ -185,7 +187,6 @@ export class CosmicEngine {
     };
     this._onWheel = (e) => {
       e.preventDefault();
-      // Smooth continuous logarithmic scroll wheel zoom synchronized with UI controls!
       const delta = Math.sign(e.deltaY) * Math.min(0.45, Math.abs(e.deltaY) * 0.0018);
       this.setTargetLogScale(this.state.targetLogScale + delta);
       this.state.tourMode = false;
@@ -247,6 +248,49 @@ export class CosmicEngine {
     }
   }
 
+  _updateLabels(wSolar, wLocal, wMW, wWeb) {
+    if (!this.labelsContainer) return;
+    if (!this.state.showLabels) {
+      this.labelsContainer.style.display = 'none';
+      return;
+    }
+    this.labelsContainer.style.display = 'block';
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+
+    for (let i = 0; i < this._labels.length; i++) {
+      const lbl = this._labels[i];
+      let domAlpha = 0;
+      if (lbl.domain === 'solar') domAlpha = wSolar;
+      else if (lbl.domain === 'local') domAlpha = wLocal;
+      else if (lbl.domain === 'mw') domAlpha = wMW;
+      else domAlpha = wWeb;
+
+      if (domAlpha < 0.25) {
+        lbl.el.style.opacity = '0';
+        continue;
+      }
+
+      lbl.object3d.getWorldPosition(this._projVec);
+      this._projVec.project(this.camera);
+
+      if (this._projVec.z > 1.0 || this._projVec.z < -1.0) {
+        lbl.el.style.opacity = '0';
+        continue;
+      }
+
+      const sx = (this._projVec.x * 0.5 + 0.5) * w;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * h;
+      if (sx < 30 || sx > w - 40 || sy < 48 || sy > h - 85) {
+        lbl.el.style.opacity = '0';
+        continue;
+      }
+
+      lbl.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+      lbl.el.style.opacity = String((domAlpha * 0.88).toFixed(2));
+    }
+  }
+
   _animate = () => {
     if (this.disposed) return;
     requestAnimationFrame(this._animate);
@@ -256,7 +300,6 @@ export class CosmicEngine {
     const dtSec = dtMs / 1000;
     this._lastTime = now;
 
-    // FPS tracking
     this._fpsAccum += dtMs;
     this._fpsFrames += 1;
     if (this._fpsAccum >= 450) {
@@ -265,25 +308,19 @@ export class CosmicEngine {
       this._fpsFrames = 0;
     }
 
+    const activeDt = this.state.paused ? 0 : dtSec;
     if (!this.state.paused) {
       this.elapsedTime += dtSec * this.state.timeScale;
-      const lvl = getLevelForLogScale(this.state.logScale);
-      // Scale simulation orbital cadence gracefully based on active frame
-      const simYearRate =
-        lvl.level === 7 ? 0.025 : lvl.level === 6 ? 0.08 : lvl.level === 5 ? 0.14 : 0.25;
-      this.simYears += dtSec * this.state.timeScale * simYearRate;
     }
 
-    // Preset 1 Auto-Pilot 26-Order Tour
     if (this.state.tourMode) {
-      this.state.targetLogScale += dtSec * 0.42;
+      this.state.targetLogScale += dtSec * 0.40;
       this.state.targetYaw += dtSec * 0.12;
       if (this.state.targetLogScale >= LOG_SCALE_MAX - 0.25) {
         this.state.tourMode = false;
       }
     }
 
-    // Smoothly damp camera parameters
     const damp = 1.0 - Math.exp(-dtSec * 6.5);
     this.state.logScale = THREE.MathUtils.lerp(this.state.logScale, this.state.targetLogScale, damp);
     this.state.yaw = THREE.MathUtils.lerp(this.state.yaw, this.state.targetYaw, damp);
@@ -292,11 +329,8 @@ export class CosmicEngine {
     const S = this.state.logScale;
     const activeLvl = getLevelForLogScale(S);
 
-    // -------------------------------------------------------------------------
-    // Floating-Origin Frame Visibility & Coordinate Bridging Across 7 Levels
-    // -------------------------------------------------------------------------
-    const wSolar = smoothWindow(S, -10.0, -1.2, 1.05);
-    const wLocalBubble = smoothWindow(S, 0.2, 3.65, 0.68);
+    const wSolar = smoothWindow(S, -10.0, -0.9, 0.95);
+    const wLocalBubble = smoothWindow(S, 0.25, 3.65, 0.65);
     const wMilkyWay = smoothWindow(S, 3.1, 6.2, 0.65);
     const wLocalGroup = smoothWindow(S, 5.7, 7.35, 0.55);
     const wSupercluster = smoothWindow(S, 6.9, 9.05, 0.55);
@@ -309,51 +343,21 @@ export class CosmicEngine {
     this.cosmicWebRig.superclusterRoot.visible = wSupercluster > 0.02;
     this.cosmicWebRig.cosmicWebRoot.visible = wCosmicWeb > 0.02;
 
-    // Auto-exposure calibration based on solar distance
     const distFromSunAU = Math.pow(10, S) / AU_TO_LY;
     const exposure = computeAutoExposure(distFromSunAU, this.state.autoExposure);
 
-    // Update active physics rigs
-    this.solarSystemRig.update(this.simYears, this.elapsedTime, this.camera, exposure, {
-      showSolarWind: this.state.showSolarWind && this.state.showZodiacalDust,
-      emitterStrength: this.state.emitterStrength,
-      emitterRadiusAU: this.state.emitterRadiusAU,
-      oortTideBoost: this.state.oortTideBoost,
-      darkEnergyFactor: this.state.darkEnergyFactor,
-      dtVisual: this.state.paused ? 0 : dtSec * this.state.timeScale,
-    });
-
-    this.milkyWayRig.update(this.elapsedTime, {
-      nfwHalo: this.state.showNfwHalo,
-      hollowCore: this.state.hollowCore,
-      fermiBubbles: this.state.showFermiBubbles,
-      exposure,
-    });
-
-    this.cosmicWebRig.update(this.elapsedTime, {
-      darkEnergyFactor: this.state.darkEnergyFactor,
-      exposure,
-      showCmbDipole: this.state.showCmbDipole,
-    });
-
-    // Apply 60.2° Ecliptic-to-Galactic tilt smoothly as we zoom from Solar System out to Local Bubble!
     const tiltBlend = THREE.MathUtils.smoothstep(S, -1.6, 0.8);
     this.solarSystemWrapper.rotation.x = ECLIPTIC_TO_GALACTIC_TILT_RAD * tiltBlend;
 
-    // -------------------------------------------------------------------------
-    // Floating-Origin Camera Orbit Radius Normalized per Hierarchical Frame
-    // -------------------------------------------------------------------------
     if (this.state.nightSkyMode) {
-      // Interior "Night Sky View from Earth": sit at Earth & look outward through tilted Milky Way
       this.solarSystemRig.getBodyWorldPos('earth', this._earthPos);
-      this.camera.position.copy(this._earthPos).add(new THREE.Vector3(0, 0.9, 0));
+      this.camera.position.copy(this._earthPos).add(new THREE.Vector3(0, 0.95, 0));
       const lookDir = new THREE.Vector3(
         Math.cos(this.state.pitch) * Math.cos(this.state.yaw),
         Math.sin(this.state.pitch),
         Math.cos(this.state.pitch) * Math.sin(this.state.yaw)
       );
       this.camera.lookAt(this._lookAtPos.copy(this.camera.position).add(lookDir));
-      // Orient Milky Way band overhead along 60.2 deg ecliptic plane
       this.milkyWayRig.mwRoot.position.copy(this.milkyWayRig.sunGalacticPos).negate().multiplyScalar(0.8);
       this.milkyWayRig.mwRoot.scale.setScalar(18.0);
       this.milkyWayRig.mwRoot.rotation.x = ECLIPTIC_TO_GALACTIC_TILT_RAD;
@@ -361,7 +365,6 @@ export class CosmicEngine {
       this.milkyWayRig.localBubbleRoot.scale.setScalar(2.4);
       this.milkyWayRig.localBubbleRoot.rotation.x = ECLIPTIC_TO_GALACTIC_TILT_RAD;
     } else {
-      // Restore unskewed group transforms
       this.milkyWayRig.mwRoot.position.set(0, 0, 0);
       this.milkyWayRig.mwRoot.scale.setScalar(1.0);
       this.milkyWayRig.mwRoot.rotation.set(0, 0, 0);
@@ -369,35 +372,27 @@ export class CosmicEngine {
       this.milkyWayRig.localBubbleRoot.scale.setScalar(1.0);
       this.milkyWayRig.localBubbleRoot.rotation.set(0, 0, 0);
 
-      // Compute exact normalized orbit radius in active frame units
-      let orbitDist = 32;
+      let orbitDist = 36;
       this._targetWorldPos.set(0, 0, 0);
 
       if (S < -1.0) {
-        // Levels 7 & 6: Solar System frame (10^-9.6 to 10^-1 ly)
-        // Map S from -9.6..-1.0 into ~0.95 -> ~420 world units smoothly
         const normT = THREE.MathUtils.clamp((S - LOG_SCALE_MIN) / (-1.0 - LOG_SCALE_MIN), 0, 1);
-        orbitDist = 1.05 * Math.pow(460, normT);
+        orbitDist = 1.05 * Math.pow(360, normT);
         if (this.state.targetBodyId && this.state.targetBodyId !== 'milky-way' && this.state.targetBodyId !== 'andromeda-m31') {
           this.solarSystemRig.getBodyWorldPos(this.state.targetBodyId, this._targetWorldPos);
         }
-        // Rescale Solar System seamlessly as we exit toward Local Bubble
         const exitShrink = 1.0 - THREE.MathUtils.smoothstep(S, -1.8, 0.25) * 0.85;
         this.solarSystemWrapper.scale.setScalar(exitShrink);
       } else if (S < 3.4) {
-        // Level 5: Orion-Cygnus Local Bubble (1 unit = 1 ly -> S = log10(ly))
         this.solarSystemWrapper.scale.setScalar(0.08);
-        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S) * 0.45, 2.5, 920);
+        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S) * 0.45, 3.0, 1200);
       } else if (S < 6.0) {
-        // Level 4: Milky Way Galaxy (1 unit = 1 kly)
-        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 3.0) * 1.15, 2.8, 720);
-        // Center smoothly on Sgr A* as we enter Level 4, or Solar Beacon at edge
+        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 3.0) * 1.15, 3.0, 680);
         if (this.state.targetBodyId === 'earth' || this.state.targetBodyId === 'sun') {
           const toCenterBlend = THREE.MathUtils.smoothstep(S, 3.45, 4.4);
           this._targetWorldPos.copy(this.milkyWayRig.sunGalacticPos).lerp(this._mwCenterPos, toCenterBlend);
         }
       } else if (S < 7.15) {
-        // Level 3: Local Group (1 unit = 100 kly -> 10^5 ly)
         orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 5.0) * 1.2, 8.0, 260);
         if (this.state.targetBodyId === 'andromeda-m31') {
           this._targetWorldPos.copy(this.cosmicWebRig.m31Group.position);
@@ -405,11 +400,9 @@ export class CosmicEngine {
           this._targetWorldPos.copy(this.cosmicWebRig.m31Group.position).multiplyScalar(0.35);
         }
       } else if (S < 8.9) {
-        // Level 2: Laniakea & Virgo Superclusters (1 unit = 1 Mly -> 10^6 ly)
         orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 6.0) * 1.15, 16.0, 950);
         this._targetWorldPos.set(-90, -18, 55);
       } else {
-        // Level 1: Observable Universe & Cosmic Web (1 unit = 100 Mly -> 10^8 ly)
         orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 8.0) * 1.15, 14.0, 1450);
         this._targetWorldPos.set(0, 0, 0);
       }
@@ -424,9 +417,37 @@ export class CosmicEngine {
       this.camera.lookAt(this._targetWorldPos);
     }
 
-    this.composer.render();
+    const distToFocus = this.camera.position.distanceTo(this._targetWorldPos);
+    const focusedRadius = this.solarSystemRig.getBodyRadius(this.state.targetBodyId);
 
-    // Push Telemetry to React HUD (~10 Hz)
+    this.solarSystemRig.update(activeDt, this.elapsedTime, this.state.timeScale, exposure, this.camera, {
+      solarOpacity: wSolar,
+      showSolarWind: this.state.showSolarWind,
+      emitterStrength: this.state.emitterStrength,
+      darkEnergyFactor: this.state.darkEnergyFactor,
+      oortTideBoost: this.state.oortTideBoost,
+      distToFocus,
+      focusedRadius,
+    });
+
+    this.milkyWayRig.update(this.elapsedTime, {
+      nfwHalo: this.state.showNfwHalo,
+      hollowCore: this.state.hollowCore,
+      fermiBubbles: this.state.showFermiBubbles,
+      exposure,
+      mwOpacity: this.state.nightSkyMode ? 1.0 : wMilkyWay,
+      lbOpacity: this.state.nightSkyMode ? 1.0 : wLocalBubble,
+    });
+
+    this.cosmicWebRig.update(this.elapsedTime, {
+      darkEnergyFactor: this.state.darkEnergyFactor,
+      exposure,
+      showCmbDipole: this.state.showCmbDipole,
+    });
+
+    this.composer.render();
+    this._updateLabels(wSolar, wLocalBubble, wMilkyWay, Math.max(wLocalGroup, wSupercluster, wCosmicWeb));
+
     if (now - this._lastTelemetryPush >= 95 && this.onTelemetry) {
       this._lastTelemetryPush = now;
       const spanLy = Math.pow(10, S);
@@ -434,15 +455,13 @@ export class CosmicEngine {
         darkEnergyFactor: this.state.darkEnergyFactor,
       });
 
-      // Galactic Stability Telemetry (8.178 kpc solar circle)
       const galEval = evaluateGalacticPotential(8.178, 0.021, {
         nfwHaloEnabled: this.state.showNfwHalo,
         hollowCoreEnabled: this.state.hollowCore,
         darkEnergyFactor: this.state.darkEnergyFactor,
         emitterStrength: this.state.emitterStrength,
       });
-      const solarV = this.state.hollowCore ? 265.0 : 228.0;
-      const galEnergy = computeSpecificOrbitalEnergy(solarV, galEval.phi);
+      const galEnergy = computeSpecificOrbitalEnergy(this.state.hollowCore ? 265.0 : 228.0, galEval.phi);
 
       this.onTelemetry({
         level: activeLvl,
@@ -472,6 +491,7 @@ export class CosmicEngine {
     window.removeEventListener('pointerup', this._onPointerUp);
     dom.removeEventListener('wheel', this._onWheel);
     window.removeEventListener('resize', this._onResize);
+    if (this.labelsContainer) this.labelsContainer.innerHTML = '';
     this.composer.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

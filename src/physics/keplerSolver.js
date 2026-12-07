@@ -1,97 +1,75 @@
-import { ECLIPTIC_TO_GALACTIC_TILT_RAD, GM_SUN_AU_YR } from './constants.js';
+import { ECLIPTIC_TO_GALACTIC_TILT_RAD } from './constants.js';
 
-const DEG2RAD = Math.PI / 180.0;
-const AU_YR_TO_KMS = 4.74047; // 1 AU/yr = 4.74047 km/s
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
 
 /**
- * Solve Kepler's Equation M = E - e * sin(E) via Newton-Raphson.
+ * Solve Kepler's Equation M = E - e*sin(E) in radians to <= 1e-6 deg precision.
  */
-export function solveEccentricAnomaly(meanAnomalyRad, ecc) {
-  let M = meanAnomalyRad % (2 * Math.PI);
-  if (M < 0) M += 2 * Math.PI;
-  let E = ecc < 0.8 ? M + ecc * Math.sin(M) : Math.PI;
-  for (let iter = 0; iter < 10; iter++) {
-    const f = E - ecc * Math.sin(E) - M;
-    const fp = 1 - ecc * Math.cos(E);
-    const delta = f / fp;
-    E -= delta;
-    if (Math.abs(delta) < 1e-10) break;
+export function solveEccentricAnomaly(M, e) {
+  const eStar = e * RAD2DEG;
+  let E = M + e * Math.sin(M);
+  const tolRad = 1e-6 * DEG2RAD;
+  for (let iter = 0; iter < 5; iter++) {
+    const f = E - e * Math.sin(E) - M;
+    const fp = 1 - e * Math.cos(E);
+    const dE = f / (fp > 1e-5 ? fp : 1e-5);
+    E -= dE;
+    if (Math.abs(dE) < tolRad && Math.abs(eStar) < 57) break;
   }
   return E;
 }
 
 /**
- * Compute 3D heliocentric position (AU) and velocity (km/s) at time tYears from J2000.
- * Elements: { a, e, iDeg, omegaDeg, nodeDeg, meanAnomalyDeg, periodYears }
+ * Compute 3D heliocentric scene vector (x, y, z) from Keplerian orbital elements & precomputed trig.
  */
-export function keplerStateAU(el, tYears = 0) {
-  const {
-    a,
-    e = 0,
-    iDeg = 0,
-    omegaDeg = 0,
-    nodeDeg = 0,
-    meanAnomalyDeg = 0,
-    periodYears,
-  } = el;
-
-  const P = periodYears || Math.pow(Math.max(a, 1e-4), 1.5);
-  const n = (2 * Math.PI) / P;
-  const M = meanAnomalyDeg * DEG2RAD + n * tYears;
+export function keplerPosition(aScene, e, M, cosInc, sinInc, cosOm, sinOm, cosW, sinW, outVec) {
   const E = solveEccentricAnomaly(M, e);
-
   const cosE = Math.cos(E);
-  const sinE = Math.sin(E);
-  const sqrtOneMinusE2 = Math.sqrt(Math.max(0, 1 - e * e));
+  const halfFac = Math.sqrt((1 + e) / Math.max(1e-5, 1 - e));
+  const nu = 2 * Math.atan2(halfFac * Math.sin(E * 0.5), Math.cos(E * 0.5));
+  const r = aScene * (1 - e * cosE);
 
-  const xOrb = a * (cosE - e);
-  const zOrb = a * sqrtOneMinusE2 * sinE;
-  const r = Math.max(1e-7, a * (1 - e * cosE));
+  const xp = r * Math.cos(nu);
+  const zp = r * Math.sin(nu);
 
-  // Orbital velocities in AU/yr
-  const fac = Math.sqrt(GM_SUN_AU_YR * a) / r;
-  const vxOrb = -fac * sinE;
-  const vzOrb = fac * sqrtOneMinusE2 * cosE;
+  const xw = xp * cosW - zp * sinW;
+  const zw = xp * sinW + zp * cosW;
 
-  const inc = iDeg * DEG2RAD;
-  const om = omegaDeg * DEG2RAD;
-  const Om = nodeDeg * DEG2RAD;
+  const xi = xw;
+  const yi = zw * sinInc;
+  const zi = zw * cosInc;
 
-  const cO = Math.cos(Om);
-  const sO = Math.sin(Om);
-  const ci = Math.cos(inc);
-  const si = Math.sin(inc);
-  const cw = Math.cos(om);
-  const sw = Math.sin(om);
-
-  // Rotate orbital (xOrb, 0, zOrb) into ecliptic X-Z plane (Y up)
-  const px = (cO * cw - sO * sw * ci) * xOrb + (-cO * sw - sO * cw * ci) * zOrb;
-  const pz = (sO * cw + cO * sw * ci) * xOrb + (-sO * sw + cO * cw * ci) * zOrb;
-  const py = (sw * si) * xOrb + (cw * si) * zOrb;
-
-  const vx = (cO * cw - sO * sw * ci) * vxOrb + (-cO * sw - sO * cw * ci) * vzOrb;
-  const vz = (sO * cw + cO * sw * ci) * vxOrb + (-sO * sw + cO * cw * ci) * vzOrb;
-  const vy = (sw * si) * vxOrb + (cw * si) * vzOrb;
-
-  const vKms = Math.hypot(vx, vy, vz) * AU_YR_TO_KMS;
-  const vEscKms = Math.sqrt((2 * GM_SUN_AU_YR) / r) * AU_YR_TO_KMS;
-
-  return {
-    x: px,
-    y: py,
-    z: pz,
-    vx: vx * AU_YR_TO_KMS,
-    vy: vy * AU_YR_TO_KMS,
-    vz: vz * AU_YR_TO_KMS,
-    rAU: r,
-    speedKms: vKms,
-    escapeKms: vEscKms,
-  };
+  outVec.set(xi * cosOm - zi * sinOm, yi, xi * sinOm + zi * cosOm);
+  return nu;
 }
 
-/**
- * Transform an ecliptic Solar System vector by the true 60.2° tilt into Galactic coordinates.
- */
+export const JPL_TABLE_2B_OUTER = {
+  jupiter: { b: -0.00012452, c: 0.0606406, s: -0.35635438, f: 38.35125 },
+  saturn: { b: 0.00025899, c: -0.13434469, s: 0.87320147, f: 38.35125 },
+  uranus: { b: 0.00058331, c: -0.97731848, s: 0.17689245, f: 7.67025 },
+  neptune: { b: -0.00041348, c: 0.68346318, s: -0.10162547, f: 7.67025 },
+};
+
+export function jplSecularOffsetRad(planetId, julianCenturiesT) {
+  const row = JPL_TABLE_2B_OUTER[planetId];
+  if (!row) return 0;
+  const fRad = row.f * DEG2RAD * julianCenturiesT;
+  const dMDeg =
+    row.b * julianCenturiesT * julianCenturiesT +
+    row.c * Math.cos(fRad) +
+    row.s * Math.sin(fRad);
+  return dMDeg * DEG2RAD;
+}
+
+export const KIRKWOOD_GAPS_AU = [
+  { ratio: '4:1', a: 2.065, width: 0.032 },
+  { ratio: '3:1', a: 2.501, width: 0.045 },
+  { ratio: '5:2', a: 2.825, width: 0.042 },
+  { ratio: '7:3', a: 2.958, width: 0.035 },
+  { ratio: '2:1', a: 3.279, width: 0.045 },
+];
+
 export function eclipticToGalactic(vx, vy, vz) {
   const c = Math.cos(ECLIPTIC_TO_GALACTIC_TILT_RAD);
   const s = Math.sin(ECLIPTIC_TO_GALACTIC_TILT_RAD);
@@ -101,16 +79,3 @@ export function eclipticToGalactic(vx, vy, vz) {
     z: vy * s + vz * c,
   };
 }
-
-/**
- * Kirkwood resonance semi-major axes in AU inside the Main Asteroid Belt:
- * P / P_jupiter = p / q -> a = a_J * (p / q)^(2/3)
- * a_Jupiter ≈ 5.2044 AU
- */
-export const KIRKWOOD_GAPS_AU = [
-  { ratio: '4:1', a: 5.2044 * Math.pow(1 / 4, 2 / 3), width: 0.045 }, // ~2.065 AU
-  { ratio: '3:1', a: 5.2044 * Math.pow(1 / 3, 2 / 3), width: 0.055 }, // ~2.501 AU
-  { ratio: '5:2', a: 5.2044 * Math.pow(2 / 5, 2 / 3), width: 0.048 }, // ~2.825 AU
-  { ratio: '7:3', a: 5.2044 * Math.pow(3 / 7, 2 / 3), width: 0.036 }, // ~2.958 AU
-  { ratio: '2:1', a: 5.2044 * Math.pow(1 / 2, 2 / 3), width: 0.068 }, // ~3.279 AU
-];

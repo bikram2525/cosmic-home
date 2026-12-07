@@ -4,7 +4,12 @@ import {
   LOCAL_GROUP_GALAXIES,
   SUPERCLUSTER_NODES,
 } from '../data/cosmosCatalog.js';
-import { cosmicPointFragmentShader, cosmicPointVertexShader } from '../shaders/planetaryShaders.js';
+import {
+  cosmicPointFragmentShader,
+  cosmicPointVertexShader,
+  haloMistFragmentShader,
+  haloMistVertexShader,
+} from '../shaders/planetaryShaders.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -18,13 +23,14 @@ function mulberry32(seed) {
 }
 
 /**
- * Builds Levels 1, 2, and 3:
- * - Level 3: Local Group (1 unit = 100 kly -> M31 at ~25.37 units, span 100 units = 10 Mly)
- * - Level 2: Laniakea & Virgo Superclusters (1 unit = 1 Mly -> Laniakea radius 260, Shapley at 650)
- * - Level 1: Observable Universe & Cosmic Web (1 unit = 100 Mly -> Particle Horizon radius 465 units = 46.5 Gly!)
+ * Levels 1, 2, and 3 with ZERO wireframe grids:
+ * - Level 3: Local Group (1 unit = 100 kly)
+ * - Level 2: Laniakea & Virgo Superclusters (1 unit = 1 Mly)
+ * - Level 1: Observable Universe & Cosmic Web (1 unit = 100 Mly)
  */
-export function createCosmicScaleWebRig() {
+export function createCosmicScaleWebRig(registerLabel) {
   const rand = mulberry32(8192);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
 
   // =========================================================================
   // LEVEL 3: LOCAL GROUP OF GALAXIES (1 unit = 100 kly)
@@ -32,23 +38,31 @@ export function createCosmicScaleWebRig() {
   const localGroupRoot = new THREE.Group();
   localGroupRoot.name = 'LocalGroupRoot';
 
-  const galaxyMeshes = [];
-  const lgParticlesCount = 4200;
-  const lgPos = new Float32Array(lgParticlesCount * 3);
-  const lgCol = new Float32Array(lgParticlesCount * 3);
-  const lgSize = new Float32Array(lgParticlesCount);
-  const lgAlpha = new Float32Array(lgParticlesCount);
+  const lgPointUniforms = {
+    uPixelRatio: { value: pixelRatio },
+    uScaleFactor: { value: 145.0 },
+    uMinSize: { value: 1.4 },
+    uMaxSize: { value: 8.5 },
+    uExposure: { value: 1.0 },
+    uGroupOpacity: { value: 1.0 },
+  };
+  const lgPointMat = new THREE.ShaderMaterial({
+    vertexShader: cosmicPointVertexShader,
+    fragmentShader: cosmicPointFragmentShader,
+    uniforms: lgPointUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
 
-  // Populate M31 Andromeda & M33 Triangulum spiral discs + dwarfs
+  // Andromeda M31 Spiral Disk at exact [-110 km/s] vector toward MW
   const m31 = LOCAL_GROUP_GALAXIES[1];
-
   const m31BasePos = new THREE.Vector3(m31.posMly[0] * 10, m31.posMly[1] * 10, m31.posMly[2] * 10);
   const m31Group = new THREE.Group();
   m31Group.position.copy(m31BasePos);
   m31Group.rotation.set(0.95, 0.42, 0.25);
 
-  // Build mini Andromeda particle disk inside m31Group
-  const m31Count = 1900;
+  const m31Count = 2100;
   const aPos = new Float32Array(m31Count * 3);
   const aCol = new Float32Array(m31Count * 3);
   const aSize = new Float32Array(m31Count);
@@ -60,7 +74,6 @@ export function createCosmicScaleWebRig() {
     aPos[i * 3 + 0] = Math.cos(th) * r;
     aPos[i * 3 + 1] = (rand() - 0.5) * (0.28 + 1.1 * Math.exp(-r / 2.2));
     aPos[i * 3 + 2] = Math.sin(th) * r;
-
     const isCore = r < 2.2;
     aCol[i * 3 + 0] = isCore ? 1.0 : 0.72;
     aCol[i * 3 + 1] = isCore ? 0.88 : 0.84;
@@ -73,25 +86,15 @@ export function createCosmicScaleWebRig() {
   m31Geo.setAttribute('aColor', new THREE.BufferAttribute(aCol, 3));
   m31Geo.setAttribute('aSize', new THREE.BufferAttribute(aSize, 1));
   m31Geo.setAttribute('aAlpha', new THREE.BufferAttribute(aAlpha, 1));
-  const lgPointUniforms = {
-    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
-    uScaleFactor: { value: 145.0 },
-    uMinSize: { value: 1.4 },
-    uMaxSize: { value: 8.5 },
-    uExposure: { value: 1.0 },
-  };
-  const lgPointMat = new THREE.ShaderMaterial({
-    vertexShader: cosmicPointVertexShader,
-    fragmentShader: cosmicPointFragmentShader,
-    uniforms: lgPointUniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
   m31Group.add(new THREE.Points(m31Geo, lgPointMat));
   localGroupRoot.add(m31Group);
+  if (registerLabel) registerLabel('Andromeda M31 (2.54 Mly · -110 km/s)', m31Group, 'galaxy', 95);
 
-  // Build M33 & Dwarfs
+  const mwLabelAnchor = new THREE.Object3D();
+  localGroupRoot.add(mwLabelAnchor);
+  if (registerLabel) registerLabel('Milky Way (Home)', mwLabelAnchor, 'star', 98);
+
+  const galaxyMeshes = [];
   for (const g of LOCAL_GROUP_GALAXIES) {
     if (g.id === 'milky-way' || g.id === 'andromeda-m31') continue;
     const mesh = new THREE.Mesh(
@@ -102,9 +105,17 @@ export function createCosmicScaleWebRig() {
     mesh.scale.set(1.4, 0.35, 1.4);
     localGroupRoot.add(mesh);
     galaxyMeshes.push({ meta: g, mesh, basePos: mesh.position.clone() });
+    if (registerLabel && (g.id === 'triangulum-m33' || g.id === 'lmc' || g.id === 'smc')) {
+      registerLabel(g.name, mesh, 'galaxy', 65);
+    }
   }
 
-  // Local Group Milky Way proxy & Halo filament clouds (~60 dwarfs + Magellanic Stream)
+  // Smooth Halo Dwarf Galaxies + Magellanic Stream (no wireframes)
+  const lgParticlesCount = 3800;
+  const lgPos = new Float32Array(lgParticlesCount * 3);
+  const lgCol = new Float32Array(lgParticlesCount * 3);
+  const lgSize = new Float32Array(lgParticlesCount);
+  const lgAlpha = new Float32Array(lgParticlesCount);
   for (let i = 0; i < lgParticlesCount; i++) {
     const r = 1.2 + Math.pow(rand(), 0.8) * 58;
     const u = rand() * 2 - 1;
@@ -126,10 +137,9 @@ export function createCosmicScaleWebRig() {
   lgHaloGeo.setAttribute('aAlpha', new THREE.BufferAttribute(lgAlpha, 1));
   localGroupRoot.add(new THREE.Points(lgHaloGeo, lgPointMat));
 
-  // Gravitational infall bridge arrow line between Milky Way (0,0,0) and M31
   const bridgeLine = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), m31BasePos.clone()]),
-    new THREE.LineBasicMaterial({ color: 0x7de2d1, transparent: true, opacity: 0.42 })
+    new THREE.LineBasicMaterial({ color: 0x7de2d1, transparent: true, opacity: 0.35 })
   );
   localGroupRoot.add(bridgeLine);
 
@@ -145,10 +155,9 @@ export function createCosmicScaleWebRig() {
   const scSize = new Float32Array(scCount);
   const scAlpha = new Float32Array(scCount);
 
-  const gaNode = SUPERCLUSTER_NODES[1]; // Great Attractor [-175, -35, 115]
-  const shapleyNode = SUPERCLUSTER_NODES[2]; // Shapley [-480, -110, 340]
-  const virgoNode = SUPERCLUSTER_NODES[3]; // Virgo [38, 18, -33]
-
+  const gaNode = SUPERCLUSTER_NODES[1];
+  const shapleyNode = SUPERCLUSTER_NODES[2];
+  const virgoNode = SUPERCLUSTER_NODES[3];
   const anchors = [
     new THREE.Vector3(...gaNode.posMly),
     new THREE.Vector3(...shapleyNode.posMly),
@@ -158,7 +167,6 @@ export function createCosmicScaleWebRig() {
     new THREE.Vector3(-260, -60, 190),
   ];
 
-  // Build Laniakea infall filament points + sweeping flow curves
   for (let i = 0; i < scCount; i++) {
     const aIdx = i % anchors.length;
     const bIdx = aIdx === 1 ? 0 : aIdx === 2 ? 3 : 0;
@@ -169,7 +177,6 @@ export function createCosmicScaleWebRig() {
     scPos[i * 3 + 0] = THREE.MathUtils.lerp(pA.x, pB.x, t) + (rand() - 0.5) * jitter;
     scPos[i * 3 + 1] = THREE.MathUtils.lerp(pA.y, pB.y, t) + (rand() - 0.5) * jitter * 0.72;
     scPos[i * 3 + 2] = THREE.MathUtils.lerp(pA.z, pB.z, t) + (rand() - 0.5) * jitter;
-
     const nearCore = t < 0.25 || aIdx === 0;
     scCol[i * 3 + 0] = nearCore ? 1.0 : 0.62;
     scCol[i * 3 + 1] = nearCore ? 0.78 : 0.82;
@@ -184,78 +191,55 @@ export function createCosmicScaleWebRig() {
   scGeo.setAttribute('aSize', new THREE.BufferAttribute(scSize, 1));
   scGeo.setAttribute('aAlpha', new THREE.BufferAttribute(scAlpha, 1));
   const scMat = lgPointMat.clone();
-  scMat.uniforms = {
-    ...lgPointUniforms,
-    uScaleFactor: { value: 240.0 },
-  };
+  scMat.uniforms = { ...lgPointUniforms, uScaleFactor: { value: 240.0 } };
   superclusterRoot.add(new THREE.Points(scGeo, scMat));
 
-  // Laniakea Gravitational Flow Streamlines toward Great Attractor
+  // Smooth Laniakea Gravitational Flow Streamlines
   for (let s = 0; s < 16; s++) {
     const angle = (s / 16) * Math.PI * 2;
-    const start = new THREE.Vector3(
-      Math.cos(angle) * 240 - 80,
-      Math.sin(angle * 2) * 85,
-      Math.sin(angle) * 240 + 50
-    );
+    const start = new THREE.Vector3(Math.cos(angle) * 240 - 80, Math.sin(angle * 2) * 85, Math.sin(angle) * 240 + 50);
     const mid = start.clone().lerp(new THREE.Vector3(...gaNode.posMly), 0.52);
     mid.y += Math.cos(angle) * 28;
     const curve = new THREE.CatmullRomCurve3([start, mid, new THREE.Vector3(...gaNode.posMly)]);
-    const line = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(curve.getPoints(32)),
-      new THREE.LineBasicMaterial({ color: 0x56b4ff, transparent: true, opacity: 0.28 })
+    superclusterRoot.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve.getPoints(32)),
+        new THREE.LineBasicMaterial({ color: 0x56b4ff, transparent: true, opacity: 0.24 })
+      )
     );
-    superclusterRoot.add(line);
   }
 
-  // Highlight M87 / Virgo Cluster & Great Attractor markers
   for (const node of SUPERCLUSTER_NODES) {
     if (node.id === 'laniakea') continue;
-    const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(node.radiusMly * 0.16, 16, 12),
-      new THREE.MeshBasicMaterial({
-        color: node.id === 'great-attractor' ? 0xffb347 : 0x80c8ff,
-        transparent: true,
-        opacity: 0.58,
-      })
-    );
-    sphere.position.set(...node.posMly);
-    superclusterRoot.add(sphere);
+    const glowAnchor = new THREE.Object3D();
+    glowAnchor.position.set(...node.posMly);
+    superclusterRoot.add(glowAnchor);
+    if (registerLabel) registerLabel(node.name, glowAnchor, 'galaxy', 80);
   }
 
   // =========================================================================
-  // LEVEL 1: OBSERVABLE UNIVERSE & COSMIC WEB (1 unit = 100 Mly = 0.1 Gly)
+  // LEVEL 1: OBSERVABLE UNIVERSE & COSMIC WEB (1 unit = 100 Mly) — NO WIREFRAMES!
   // =========================================================================
   const cosmicWebRoot = new THREE.Group();
   cosmicWebRoot.name = 'CosmicWebRoot';
 
-  // Generate Voronoi-style Cosmic Web Filament Nodes + Strands inside R_p = 465 units (46.5 Gly)
   const webSeedNodes = [];
-  for (let n = 0; n < 48; n++) {
+  const bootesCenter = new THREE.Vector3(-5.2, 2.6, -4.0);
+  for (let n = 0; n < 52; n++) {
     const r = 45 + rand() * 395;
     const u = rand() * 2 - 1;
     const th = rand() * Math.PI * 2;
     const sq = Math.sqrt(1 - u * u);
     const candidate = new THREE.Vector3(r * sq * Math.cos(th), r * u, r * sq * Math.sin(th));
-    // Carve out Boötes Void at (-5.2, 2.6, -4.0) with radius ~1.65 (165 Mly -> 330 Mly diameter)
-    const bootesCenter = new THREE.Vector3(-5.2, 2.6, -4.0);
     if (candidate.distanceTo(bootesCenter) < 2.2) continue;
     webSeedNodes.push(candidate);
   }
 
-  // Connect adjacent Cosmic Web supercluster nodes into glowing filament lines + cluster beads
   const webLinePositions = [];
-  const webCount = 5200;
-  const wPos = new Float32Array(webCount * 3);
-  const wCol = new Float32Array(webCount * 3);
-  const wSize = new Float32Array(webCount);
-  const wAlpha = new Float32Array(webCount);
-
   const filamentEdges = [];
   for (let i = 0; i < webSeedNodes.length; i++) {
     for (let j = i + 1; j < webSeedNodes.length; j++) {
-      const dist = webSeedNodes[i].distanceTo(webSeedNodes[j]);
-      if (dist < 175) {
+      if (webSeedNodes[i].distanceTo(webSeedNodes[j]) < 175) {
         filamentEdges.push([webSeedNodes[i], webSeedNodes[j]]);
         webLinePositions.push(
           webSeedNodes[i].x,
@@ -271,25 +255,26 @@ export function createCosmicScaleWebRig() {
 
   const filamentLineGeo = new THREE.BufferGeometry();
   filamentLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(webLinePositions, 3));
-  const filamentLines = new THREE.LineSegments(
-    filamentLineGeo,
-    new THREE.LineBasicMaterial({ color: 0x6f5cff, transparent: true, opacity: 0.24, depthWrite: false })
+  cosmicWebRoot.add(
+    new THREE.LineSegments(
+      filamentLineGeo,
+      new THREE.LineBasicMaterial({ color: 0x6f5cff, transparent: true, opacity: 0.22, depthWrite: false })
+    )
   );
-  cosmicWebRoot.add(filamentLines);
 
+  const webCount = 5200;
+  const wPos = new Float32Array(webCount * 3);
+  const wCol = new Float32Array(webCount * 3);
+  const wSize = new Float32Array(webCount);
+  const wAlpha = new Float32Array(webCount);
   for (let i = 0; i < webCount; i++) {
     const edge = filamentEdges[i % Math.max(1, filamentEdges.length)];
     const t = rand();
     const jitter = 6.5 + 14.0 * Math.sin(t * Math.PI);
-    const px = THREE.MathUtils.lerp(edge[0].x, edge[1].x, t) + (rand() - 0.5) * jitter;
-    const py = THREE.MathUtils.lerp(edge[0].y, edge[1].y, t) + (rand() - 0.5) * jitter;
-    const pz = THREE.MathUtils.lerp(edge[0].z, edge[1].z, t) + (rand() - 0.5) * jitter;
-    wPos[i * 3 + 0] = px;
-    wPos[i * 3 + 1] = py;
-    wPos[i * 3 + 2] = pz;
-
+    wPos[i * 3 + 0] = THREE.MathUtils.lerp(edge[0].x, edge[1].x, t) + (rand() - 0.5) * jitter;
+    wPos[i * 3 + 1] = THREE.MathUtils.lerp(edge[0].y, edge[1].y, t) + (rand() - 0.5) * jitter;
+    wPos[i * 3 + 2] = THREE.MathUtils.lerp(edge[0].z, edge[1].z, t) + (rand() - 0.5) * jitter;
     const isNode = t < 0.14 || t > 0.86;
-    // Slight cosmological CMB dipole tint along one axis when toggled
     wCol[i * 3 + 0] = isNode ? 1.0 : 0.62;
     wCol[i * 3 + 1] = isNode ? 0.84 : 0.60;
     wCol[i * 3 + 2] = isNode ? 0.68 : 1.0;
@@ -303,42 +288,37 @@ export function createCosmicScaleWebRig() {
   wGeo.setAttribute('aSize', new THREE.BufferAttribute(wSize, 1));
   wGeo.setAttribute('aAlpha', new THREE.BufferAttribute(wAlpha, 1));
   const wMat = lgPointMat.clone();
-  wMat.uniforms = {
-    ...lgPointUniforms,
-    uScaleFactor: { value: 380.0 },
-  };
+  wMat.uniforms = { ...lgPointUniforms, uScaleFactor: { value: 380.0 } };
   cosmicWebRoot.add(new THREE.Points(wGeo, wMat));
 
-  // Cosmic Particle Horizon Spherical Boundary (R_p = 465 units = 46.5 Gly radius = 93 Gly diameter)
-  const horizonSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(465, 48, 32),
-    new THREE.MeshBasicMaterial({
-      color: 0x7c6cff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.12,
-      depthWrite: false,
-    })
+  // Smooth Atmospheric Horizon Shell at R_p = 46.5 Gly (ZERO wireframe grid!)
+  const horizonUniforms = {
+    uColor: { value: new THREE.Color('#7c6cff') },
+    uOpacity: { value: 0.20 },
+  };
+  cosmicWebRoot.add(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(465, 48, 32),
+      new THREE.ShaderMaterial({
+        vertexShader: haloMistVertexShader,
+        fragmentShader: haloMistFragmentShader,
+        uniforms: horizonUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    )
   );
-  cosmicWebRoot.add(horizonSphere);
 
-  // Boötes Void marker sphere (~330 Mly wide empty cavity)
-  const bootesLandmark = COSMIC_WEB_LANDMARKS[1];
-  const bootesMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(bootesLandmark.radiusMly * 0.03, 20, 14),
-    new THREE.MeshBasicMaterial({
-      color: 0x161b33,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.45,
-    })
-  );
-  bootesMesh.position.set(
-    bootesLandmark.posMly[0] * 0.01,
-    bootesLandmark.posMly[1] * 0.01,
-    bootesLandmark.posMly[2] * 0.01
-  );
-  cosmicWebRoot.add(bootesMesh);
+  // Label anchors for Boötes Void & Sloan Great Wall
+  for (const lm of COSMIC_WEB_LANDMARKS) {
+    if (lm.id === 'particle-horizon') continue;
+    const anchor = new THREE.Object3D();
+    anchor.position.set(lm.posMly[0] * 0.01, lm.posMly[1] * 0.01, lm.posMly[2] * 0.01);
+    cosmicWebRoot.add(anchor);
+    if (registerLabel) registerLabel(lm.name, anchor, 'galaxy', 75);
+  }
 
   return {
     localGroupRoot,
@@ -351,10 +331,7 @@ export function createCosmicScaleWebRig() {
       scMat.uniforms.uExposure.value = exposure;
       wMat.uniforms.uExposure.value = exposure;
 
-      // Preset 4: Local Group merger vs Critical Λ Repulsion Barrier
-      // k_Lambda <= 1.2 -> M31 pulls inward (-110 km/s approach toward Milky Way)
-      // k_Lambda > 1.8 -> cosmological Dark Energy Λ overcomes gravity and pushes M31 away!
-      const mergerCycle = (Math.sin(elapsedTime * 0.25) * 0.5 + 0.5);
+      const mergerCycle = Math.sin(elapsedTime * 0.25) * 0.5 + 0.5;
       const expansionPush = darkEnergyFactor > 1.45 ? (darkEnergyFactor - 1.45) * 0.45 : -mergerCycle * 0.34;
       const scaleFactor = Math.max(0.28, 1.0 + expansionPush);
       m31Group.position.copy(m31BasePos).multiplyScalar(scaleFactor);
@@ -373,11 +350,9 @@ export function createCosmicScaleWebRig() {
       bridgeLine.geometry.setFromPoints([new THREE.Vector3(0, 0, 0), m31Group.position]);
       bridgeLine.material.color.setHex(darkEnergyFactor > 1.65 ? 0xff5c6c : 0x7de2d1);
 
-      // Subtle Hubble cosmic web expansion breathing + optional CMB Dipole tint
-      const hubbleBreath = 1.0 + (darkEnergyFactor - 1.0) * 0.04;
-      cosmicWebRoot.scale.setScalar(hubbleBreath);
-      horizonSphere.material.color.setHex(showCmbDipole ? 0xff9e5e : 0x7c6cff);
-      horizonSphere.material.opacity = showCmbDipole ? 0.24 : 0.12;
+      cosmicWebRoot.scale.setScalar(1.0 + (darkEnergyFactor - 1.0) * 0.04);
+      horizonUniforms.uColor.value.setHex(showCmbDipole ? 0xff9e5e : 0x7c6cff);
+      horizonUniforms.uOpacity.value = showCmbDipole ? 0.34 : 0.20;
     },
   };
 }

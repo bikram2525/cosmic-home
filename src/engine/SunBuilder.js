@@ -24,12 +24,13 @@ function mulberry32(seed) {
 }
 
 /**
- * Build sculpted 3D dipolar magnetic flux-loop prominence tubes rooted in active sunspot bands.
+ * Build 28 sculpted multi-strand 3D dipolar magnetic flux-loop prominence flames
+ * + towering coronal eruptive tongues anchored cleanly inside the solar active zone.
  */
 function buildProminenceLoopsMesh(sunRadius, sharedUniforms) {
   const rand = mulberry32(4207);
-  const loopCount = 22;
-  const tubularSegments = 44;
+  const loopCount = 28;
+  const tubularSegments = 48;
   const radialSegments = 8;
 
   const positions = [];
@@ -41,23 +42,22 @@ function buildProminenceLoopsMesh(sunRadius, sharedUniforms) {
   let vertOffset = 0;
 
   for (let i = 0; i < loopCount; i++) {
-    const baseLat = (rand() * 2 - 1) * 0.62; // butterfly active zone +-35 deg
+    const baseLat = (rand() * 2 - 1) * 0.58; // Solar active latitude zone
     const baseLon = rand() * Math.PI * 2;
-    const spanAngle = 0.24 + rand() * 0.34;
-    const archHeight = sunRadius * (0.14 + rand() * 0.36);
-    const skew = (rand() - 0.5) * 0.36;
-    const isEruptive = i % 5 === 0;
-    const tubeRadiusBase = sunRadius * (isEruptive ? 0.042 : 0.025 + rand() * 0.018);
+    const isTowering = i % 4 === 0;
+    const spanAngle = isTowering ? 0.34 + rand() * 0.30 : 0.18 + rand() * 0.24;
+    const archHeight = sunRadius * (isTowering ? 0.32 + rand() * 0.32 : 0.12 + rand() * 0.20);
+    const skew = (rand() - 0.5) * 0.38;
+    const tubeRadius = sunRadius * (isTowering ? 0.038 : 0.022 + rand() * 0.014);
 
     const pts = [];
-    const ptSteps = 10;
+    const ptSteps = 12;
     for (let s = 0; s <= ptSteps; s++) {
       const t = s / ptSteps;
       const lat = baseLat + skew * Math.sin(t * Math.PI);
       const lon = baseLon + (t - 0.5) * spanAngle;
-      // Smooth dipole magnetic arch profile dipping cleanly below photosphere at footpoints
-      const arch = Math.pow(Math.sin(t * Math.PI), 0.85);
-      const r = sunRadius * 0.96 + archHeight * (isEruptive ? Math.pow(arch, 0.72) * 1.4 : arch);
+      const arch = Math.pow(Math.sin(t * Math.PI), isTowering ? 0.68 : 0.86);
+      const r = sunRadius * 0.96 + archHeight * arch;
       const cosLat = Math.cos(lat);
       pts.push(
         new THREE.Vector3(
@@ -69,7 +69,7 @@ function buildProminenceLoopsMesh(sunRadius, sharedUniforms) {
     }
 
     const curve = new THREE.CatmullRomCurve3(pts);
-    const tubeGeo = new THREE.TubeGeometry(curve, tubularSegments, tubeRadiusBase, radialSegments, false);
+    const tubeGeo = new THREE.TubeGeometry(curve, tubularSegments, tubeRadius, radialSegments, false);
     const posAttr = tubeGeo.attributes.position;
     const normAttr = tubeGeo.attributes.normal;
     const uvAttr = tubeGeo.attributes.uv;
@@ -78,12 +78,10 @@ function buildProminenceLoopsMesh(sunRadius, sharedUniforms) {
     const seedVal = rand();
 
     for (let v = 0; v < vCount; v++) {
-      const uVal = uvAttr.getX(v);
-      // Taper ends slightly and flare slightly toward upper arch
       positions.push(posAttr.getX(v), posAttr.getY(v), posAttr.getZ(v));
       normals.push(normAttr.getX(v), normAttr.getY(v), normAttr.getZ(v));
       uvs.push(uvAttr.getX(v), uvAttr.getY(v));
-      arcTs.push(uVal);
+      arcTs.push(uvAttr.getX(v));
       strandSeeds.push(seedVal);
     }
 
@@ -114,30 +112,29 @@ function buildProminenceLoopsMesh(sunRadius, sharedUniforms) {
     side: THREE.DoubleSide,
   });
 
-  const mesh = new THREE.Mesh(mergedGeo, mat);
-  mesh.name = 'SolarProminenceLoops';
-  return mesh;
+  return new THREE.Mesh(mergedGeo, mat);
 }
 
 /**
- * Create the complete upgraded G2V Sun rig with:
- * - Granulation & sunspot photosphere
- * - Rising H-alpha spicule chromosphere
- * - Sculpted 3D volumetric prominence flame loops
- * - Camera-facing HDR helmet-streamer corona
- * - Parker Spiral + Heliospheric Current Sheet ("Ballerina Skirt")
+ * Complete upgraded G2V Sun Rig with zero grid lines:
+ * - Differential rotation Worley granulation & active sunspot photosphere
+ * - Turbulent rising spicule chromosphere shell
+ * - 28 sculpted 3D branching arching solar prominence flames
+ * - Camera-facing radial helmet-streamer corona billboard
+ * - Smooth translucent Parker Spiral & Heliospheric Current Sheet
  */
-export function createSunRig(sunRadius = 2.35) {
+export function createSunRig(sunRadius = 3.1) {
   const group = new THREE.Group();
   group.name = 'SunRig';
 
   const sharedUniforms = {
     uTime: { value: 0 },
     uExposure: { value: 1.0 },
+    uSolarOpacity: { value: 1.0 },
   };
 
-  // 1. Photosphere sphere
-  const photoGeo = new THREE.SphereGeometry(sunRadius, 64, 48);
+  // Layer A: High-detail Icosahedron Photosphere
+  const photoGeo = new THREE.IcosahedronGeometry(sunRadius, 32);
   const photoMat = new THREE.ShaderMaterial({
     vertexShader: sunPhotosphereVertexShader,
     fragmentShader: sunPhotosphereFragmentShader,
@@ -146,8 +143,8 @@ export function createSunRig(sunRadius = 2.35) {
   const photosphere = new THREE.Mesh(photoGeo, photoMat);
   group.add(photosphere);
 
-  // 2. Dynamic Chromosphere Spicule Shell
-  const chromoGeo = new THREE.SphereGeometry(sunRadius * 1.028, 64, 48);
+  // Layer B: Rising Chromosphere Spicule Flame Shell
+  const chromoGeo = new THREE.SphereGeometry(sunRadius * 1.032, 64, 48);
   const chromoMat = new THREE.ShaderMaterial({
     vertexShader: sunChromosphereVertexShader,
     fragmentShader: sunChromosphereFragmentShader,
@@ -155,16 +152,17 @@ export function createSunRig(sunRadius = 2.35) {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
   });
   const chromosphere = new THREE.Mesh(chromoGeo, chromoMat);
-  group.add(chromosphere);
+  photosphere.add(chromosphere);
 
-  // 3. 3D Volumetric Arching Solar Prominence Flame Loops
+  // Layer C: 28 Sculpted 3D Arching Prominence Flame Loops attached to rotating Sun
   const prominences = buildProminenceLoopsMesh(sunRadius, sharedUniforms);
-  group.add(prominences);
+  photosphere.add(prominences);
 
-  // 4. Radial Helmet-Streamer Corona Billboard
-  const coronaSize = sunRadius * 7.8;
+  // Layer D: Volumetric Radial Helmet-Streamer Corona Billboard
+  const coronaSize = sunRadius * 6.0;
   const coronaGeo = new THREE.PlaneGeometry(coronaSize, coronaSize);
   const coronaMat = new THREE.ShaderMaterial({
     vertexShader: sunCoronaVertexShader,
@@ -178,8 +176,8 @@ export function createSunRig(sunRadius = 2.35) {
   const coronaBillboard = new THREE.Mesh(coronaGeo, coronaMat);
   group.add(coronaBillboard);
 
-  // 5. Parker Spiral & Heliospheric Current Sheet (Ballerina Skirt) out to ~95 AU in orrery coords
-  const sheetGeo = new THREE.RingGeometry(sunRadius * 1.6, 86, 128, 36);
+  // Layer E: Smooth Translucent Parker Spiral & Ballerina-Skirt Heliospheric Current Sheet
+  const sheetGeo = new THREE.RingGeometry(sunRadius * 1.65, 52, 128, 32);
   sheetGeo.rotateX(-Math.PI / 2);
   const sheetMat = new THREE.ShaderMaterial({
     vertexShader: heliosphericSheetVertexShader,
@@ -200,16 +198,17 @@ export function createSunRig(sunRadius = 2.35) {
     prominences,
     coronaBillboard,
     heliosphericSheet,
-    update(elapsedTime, camera, exposure, showSolarWind = true) {
+    update(dt, elapsedTime, speedMult, camera, exposure, showSolarWind = true, opacity = 1.0) {
       sharedUniforms.uTime.value = elapsedTime;
       sharedUniforms.uExposure.value = exposure;
+      sharedUniforms.uSolarOpacity.value = opacity;
+      // Exact normal solar spin speed matching Big Bang (0.12)
+      photosphere.rotation.y += dt * 0.12 * speedMult;
       coronaBillboard.quaternion.copy(camera.quaternion);
       heliosphericSheet.visible = showSolarWind;
     },
     setRadiusScale(scaleFactor) {
       photosphere.scale.setScalar(scaleFactor);
-      chromosphere.scale.setScalar(scaleFactor);
-      prominences.scale.setScalar(scaleFactor);
       coronaBillboard.scale.setScalar(scaleFactor);
     },
   };
