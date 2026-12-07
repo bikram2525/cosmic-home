@@ -78,7 +78,7 @@ export class CosmicEngine {
 
     const regSolar = (t, o, k, p) => registerLabel(t, o, k, p, 'solar');
     const regMW = (t, o, k, p) => registerLabel(t, o, k, p, k === 'local-star' || k === 'nebula' ? 'local' : 'mw');
-    const regWeb = (t, o, k, p) => registerLabel(t, o, k, p, 'web');
+    const regWeb = (t, o, k, p, dom = 'cw') => registerLabel(t, o, k, p, dom);
 
     this.solarSystemRig = createSolarSystemRig(regSolar);
     this.milkyWayRig = createMilkyWayAndLocalBubbleRig(regMW);
@@ -248,7 +248,7 @@ export class CosmicEngine {
     }
   }
 
-  _updateLabels(wSolar, wLocal, wMW, wWeb) {
+  _updateLabels(wSolar, wLocal, wMW, wLG, wSC, wCW) {
     if (!this.labelsContainer) return;
     if (!this.state.showLabels) {
       this.labelsContainer.style.display = 'none';
@@ -264,7 +264,9 @@ export class CosmicEngine {
       if (lbl.domain === 'solar') domAlpha = wSolar;
       else if (lbl.domain === 'local') domAlpha = wLocal;
       else if (lbl.domain === 'mw') domAlpha = wMW;
-      else domAlpha = wWeb;
+      else if (lbl.domain === 'lg') domAlpha = wLG;
+      else if (lbl.domain === 'sc') domAlpha = wSC;
+      else domAlpha = wCW;
 
       if (domAlpha < 0.25) {
         lbl.el.style.opacity = '0';
@@ -331,8 +333,10 @@ export class CosmicEngine {
 
     const wSolar = smoothWindow(S, -10.0, -0.9, 0.95);
     const wLocalBubble = smoothWindow(S, 0.25, 3.65, 0.65);
-    const wMilkyWay = smoothWindow(S, 3.1, 6.2, 0.65);
-    const wLocalGroup = smoothWindow(S, 5.7, 7.35, 0.55);
+    // Level 4 (Milky Way) and Level 3 (Local Group) share 1 unit = 1 kly seamlessly!
+    // So the ONE Milky Way stays visible across BOTH L4 & L3, fading out ONLY as Level 2 Superclusters appear!
+    const wMilkyWay = smoothWindow(S, 3.1, 7.15, 0.55);
+    const wLocalGroup = smoothWindow(S, 5.4, 7.15, 0.55);
     const wSupercluster = smoothWindow(S, 6.9, 9.05, 0.55);
     const wCosmicWeb = smoothWindow(S, 8.6, 12.0, 0.65);
 
@@ -386,17 +390,16 @@ export class CosmicEngine {
       } else if (S < 3.4) {
         this.solarSystemWrapper.scale.setScalar(0.08);
         orbitDist = THREE.MathUtils.clamp(Math.pow(10, S) * 0.45, 3.0, 1200);
-      } else if (S < 6.0) {
-        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 3.0) * 1.15, 3.0, 680);
-        if (this.state.targetBodyId === 'earth' || this.state.targetBodyId === 'sun') {
+      } else if (S < 7.15) {
+        // Unified Level 4 Milky Way + Level 3 Local Group (1 unit = 1 kly)!
+        // S=4.9 -> orbitDist=91; S=6.0 -> orbitDist=1,150; S=6.68 (Local Group) -> orbitDist=5,500
+        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 3.0) * 1.15, 3.0, 14000);
+        if (S < 5.4 && (this.state.targetBodyId === 'earth' || this.state.targetBodyId === 'sun')) {
           const toCenterBlend = THREE.MathUtils.smoothstep(S, 3.45, 4.4);
           this._targetWorldPos.copy(this.milkyWayRig.sunGalacticPos).lerp(this._mwCenterPos, toCenterBlend);
-        }
-      } else if (S < 7.15) {
-        orbitDist = THREE.MathUtils.clamp(Math.pow(10, S - 5.0) * 1.2, 8.0, 260);
-        if (this.state.targetBodyId === 'andromeda-m31') {
+        } else if (this.state.targetBodyId === 'andromeda-m31') {
           this._targetWorldPos.copy(this.cosmicWebRig.m31Group.position);
-        } else {
+        } else if (S >= 5.8) {
           this._targetWorldPos.copy(this.cosmicWebRig.m31Group.position).multiplyScalar(0.35);
         }
       } else if (S < 8.9) {
@@ -431,7 +434,7 @@ export class CosmicEngine {
       logScale: S,
     });
 
-    this.milkyWayRig.update(this.elapsedTime, {
+    this.milkyWayRig.update(activeDt, this.elapsedTime, this.state.timeScale, {
       nfwHalo: this.state.showNfwHalo,
       hollowCore: this.state.hollowCore,
       fermiBubbles: this.state.showFermiBubbles,
@@ -444,10 +447,13 @@ export class CosmicEngine {
       darkEnergyFactor: this.state.darkEnergyFactor,
       exposure,
       showCmbDipole: this.state.showCmbDipole,
+      lgOpacity: wLocalGroup,
+      scOpacity: wSupercluster,
+      cwOpacity: wCosmicWeb,
     });
 
     this.composer.render();
-    this._updateLabels(wSolar, wLocalBubble, wMilkyWay, Math.max(wLocalGroup, wSupercluster, wCosmicWeb));
+    this._updateLabels(wSolar, wLocalBubble, wMilkyWay, wLocalGroup, wSupercluster, wCosmicWeb);
 
     if (now - this._lastTelemetryPush >= 95 && this.onTelemetry) {
       this._lastTelemetryPush = now;

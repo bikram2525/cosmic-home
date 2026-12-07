@@ -32,19 +32,19 @@ function gaussianRand(rng) {
 
 /**
  * Milky Way (Level 4, 1 unit = 1 kly) + Orion Spur / Local Bubble (Level 5, 1 unit = 1 ly).
- * Calibrated strictly to milkyway.jpg & Orion_Arm.jpg:
- *   - Working full-size 124 kly Spitzer continuum disk + 45,000 crisp [1.0, 3.8] px pinpoint stars
- *   - 27° bar, Scutum-Centaurus, Perseus, Sagittarius-Carina, Norma + Orion Spur at R0 = 26,670 ly
- *   - Clean pitch-black surrounding space (no huge blue bubble dome!)
+ * Uses coherent Lin-Shu Density Wave rotation so stars stay locked cleanly to spiral arms!
  */
 export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   const mwRoot = new THREE.Group();
   mwRoot.name = 'MilkyWayRoot';
 
+  const mwRotator = new THREE.Group();
+  mwRoot.add(mwRotator);
+
   const rand = mulberry32(133742);
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
 
-  // 1. Spitzer-Calibrated 124 kly Volumetric Disk Plane (mapped cleanly [-1, +1] in vertex shader!)
+  // 1. Spitzer-Calibrated 124 kly Volumetric Disk Plane
   const diskUniforms = {
     uTime: { value: 0 },
     uOpacity: { value: 1.0 },
@@ -62,15 +62,15 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
       side: THREE.DoubleSide,
     })
   );
-  mwRoot.add(diskMesh);
+  mwRotator.add(diskMesh);
 
-  // 2. 38,000 Razor-Sharp 3D Pinpoint Bulge/Spiral/Orion-Spur/Globular Stars
-  const starCount = 38000;
+  // 2. 36,000 Crisp Pinpoint Bulge/Spiral/Orion-Spur/Globular Stars locked cleanly to arm density waves
+  const starCount = 36000;
   const sPos = new Float32Array(starCount * 3);
+  const sBasePos = new Float32Array(starCount * 3);
   const sCol = new Float32Array(starCount * 3);
   const sSize = new Float32Array(starCount);
   const sAlpha = new Float32Array(starCount);
-  const sMeta = new Float32Array(starCount * 3);
 
   const barAngle = THREE.MathUtils.degToRad(27);
   const cosB = Math.cos(barAngle);
@@ -93,59 +93,59 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     let y = 0;
     let z = 0;
 
-    if (pick < 0.24) {
-      // Compact luminous 27° peanut bulge
-      const bx = (rand() * 2 - 1) * 12.8 * Math.pow(rand(), 0.72);
-      const bz = (rand() * 2 - 1) * 5.0 * Math.pow(rand(), 0.78);
+    if (pick < 0.25) {
+      // Compact luminous 27° boxy/peanut bulge
+      const bx = (rand() * 2 - 1) * 12.6 * Math.pow(rand(), 0.72);
+      const bz = (rand() * 2 - 1) * 4.9 * Math.pow(rand(), 0.78);
       x = cosB * bx - sinB * bz;
       z = sinB * bx + cosB * bz;
-      y = gaussianRand(rand) * 1.15 * Math.exp(-Math.hypot(x, z) / 14.0);
+      y = gaussianRand(rand) * 1.1 * Math.exp(-Math.hypot(x, z) / 13.5);
 
       sCol[i * 3 + 0] = 1.0;
-      sCol[i * 3 + 1] = 0.91 - rand() * 0.14;
-      sCol[i * 3 + 2] = 0.70 - rand() * 0.18;
-      sSize[i] = 0.8 + rand() * 1.25;
-      sAlpha[i] = 0.35 + rand() * 0.35;
+      sCol[i * 3 + 1] = 0.92 - rand() * 0.14;
+      sCol[i * 3 + 2] = 0.72 - rand() * 0.18;
+      sSize[i] = 0.65 + rand() * 0.95;
+      sAlpha[i] = 0.34 + rand() * 0.34;
     } else if (pick < 0.97) {
       const isSpur = i % 13 === 0;
       let r;
       let th;
       if (isSpur) {
-        r = solR * (0.68 + rand() * 0.40);
-        th = orionBaseAngle + cotPitch * Math.log(Math.max(r, 9.0) / 9.0) + gaussianRand(rand) * 0.075;
+        r = solR * (0.68 + rand() * 0.38);
+        th = orionBaseAngle + cotPitch * Math.log(Math.max(r, 9.0) / 9.0) + gaussianRand(rand) * 0.068;
       } else {
         const armIdx = i % 4;
         const armBase = barAngle + (armIdx * Math.PI) / 2;
         r = 7.5 + Math.pow(rand(), 0.88) * 48.0;
-        const offset = gaussianRand(rand) * (armIdx % 2 === 0 ? 0.18 : 0.24);
+        const offset = gaussianRand(rand) * (armIdx % 2 === 0 ? 0.16 : 0.22);
         th = armBase + cotPitch * Math.log(Math.max(r, rBar * 0.62) / (rBar * 0.62)) + offset;
       }
 
       x = Math.cos(th) * r;
       z = Math.sin(th) * r;
       const warpY = r > 34 ? Math.sin(th) * 0.04 * (r - 34) : 0;
-      y = (rand() + rand() - 1) * (0.55 + 0.022 * r) + warpY;
+      y = (rand() + rand() - 1) * (0.48 + 0.02 * r) + warpY;
 
       const roll = rand();
-      if (roll < 0.09) {
+      if (roll < 0.08) {
         sCol[i * 3 + 0] = 1.0;
         sCol[i * 3 + 1] = 0.32 + rand() * 0.14;
         sCol[i * 3 + 2] = 0.52 + rand() * 0.20;
-        sSize[i] = 1.1 + rand() * 1.4;
-        sAlpha[i] = 0.55;
-      } else if (roll < 0.55) {
-        sCol[i * 3 + 0] = 0.74 + rand() * 0.18;
+        sSize[i] = 0.95 + rand() * 1.1;
+        sAlpha[i] = 0.52;
+      } else if (roll < 0.54) {
+        sCol[i * 3 + 0] = 0.72 + rand() * 0.18;
         sCol[i * 3 + 1] = 0.86 + rand() * 0.12;
         sCol[i * 3 + 2] = 1.0;
-        sSize[i] = 0.75 + rand() * 1.15;
-        sAlpha[i] = 0.45;
+        sSize[i] = 0.60 + rand() * 0.90;
+        sAlpha[i] = 0.44;
       } else {
         const rgb = kelvinToRGB(4200 + rand() * 6200);
         sCol[i * 3 + 0] = rgb[0];
         sCol[i * 3 + 1] = rgb[1];
         sCol[i * 3 + 2] = rgb[2];
-        sSize[i] = 0.65 + rand() * 1.0;
-        sAlpha[i] = 0.38;
+        sSize[i] = 0.55 + rand() * 0.85;
+        sAlpha[i] = 0.36;
       }
     } else {
       // ~160+ Globular Clusters in outer stellar halo
@@ -159,16 +159,16 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
       sCol[i * 3 + 0] = 1.0;
       sCol[i * 3 + 1] = 0.86;
       sCol[i * 3 + 2] = 0.64;
-      sSize[i] = 1.4 + rand() * 1.4;
-      sAlpha[i] = 0.52;
+      sSize[i] = 1.2 + rand() * 1.1;
+      sAlpha[i] = 0.48;
     }
 
     sPos[i * 3 + 0] = x;
     sPos[i * 3 + 1] = y;
     sPos[i * 3 + 2] = z;
-    sMeta[i * 3 + 0] = Math.hypot(x, z);
-    sMeta[i * 3 + 1] = Math.atan2(z, x);
-    sMeta[i * 3 + 2] = y;
+    sBasePos[i * 3 + 0] = x;
+    sBasePos[i * 3 + 1] = y;
+    sBasePos[i * 3 + 2] = z;
   }
 
   const mwStarGeo = new THREE.BufferGeometry();
@@ -181,14 +181,14 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
 
   const mwPointUniforms = {
     uPixelRatio: { value: pixelRatio },
-    uScaleFactor: { value: 38.0 },
+    uScaleFactor: { value: 30.0 },
     uMinSize: { value: 1.0 },
-    uMaxSize: { value: 3.6 },
-    uSharpness: { value: 36.0 },
+    uMaxSize: { value: 2.8 },
+    uSharpness: { value: 42.0 },
     uExposure: { value: 1.0 },
     uGroupOpacity: { value: 1.0 },
   };
-  mwRoot.add(
+  mwRotator.add(
     new THREE.Points(
       mwStarGeo,
       new THREE.ShaderMaterial({
@@ -202,9 +202,9 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     )
   );
 
-  // Sgr A* + S2 Star Orbit + Arm Labels matching milkyway.jpg
+  // Sgr A* + S2 Orbit + Arm Labels attached inside mwRotator
   const sgrAAnchor = new THREE.Object3D();
-  mwRoot.add(sgrAAnchor);
+  mwRotator.add(sgrAAnchor);
   if (registerLabel) registerLabel('Sgr A* (Galactic Center · 4.15M M☉)', sgrAAnchor, 'star', 80);
 
   const s2Pts = [];
@@ -214,17 +214,17 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     const r = (1.65 * (1 - e * e)) / (1 + e * Math.cos(th));
     s2Pts.push(new THREE.Vector3(Math.cos(th) * r, Math.sin(th) * 0.45 * r, Math.sin(th) * r));
   }
-  mwRoot.add(
+  mwRotator.add(
     new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(s2Pts),
-      new THREE.LineBasicMaterial({ color: 0x80d8ff, transparent: true, opacity: 0.45 })
+      new THREE.LineBasicMaterial({ color: 0x80d8ff, transparent: true, opacity: 0.42 })
     )
   );
   const s2Star = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 12, 10),
     new THREE.MeshBasicMaterial({ color: 0xcce8ff })
   );
-  mwRoot.add(s2Star);
+  mwRotator.add(s2Star);
 
   const armMarkers = [
     { name: 'Scutum–Centaurus Arm', pos: [18, 0.5, 22] },
@@ -235,21 +235,19 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   for (const m of armMarkers) {
     const obj = new THREE.Object3D();
     obj.position.set(...m.pos);
-    mwRoot.add(obj);
+    mwRotator.add(obj);
     if (registerLabel) registerLabel(m.name, obj, m.name.includes('Solar') ? 'star' : 'galaxy', m.name.includes('Solar') ? 96 : 60);
   }
 
-  // Sun 60.2° Ecliptic Indicator Ring at Orion Spur
   const eclipticRing = new THREE.Mesh(
     new THREE.RingGeometry(0.95, 1.06, 64),
     new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
   );
   eclipticRing.position.copy(sunGalacticPos);
   eclipticRing.rotation.x = Math.PI / 2 + ECLIPTIC_TO_GALACTIC_TILT_RAD;
-  mwRoot.add(eclipticRing);
+  mwRotator.add(eclipticRing);
 
-  // Subtle Bipolar Fermi Bubbles
-  const fermiUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.55 } };
+  const fermiUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.5 } };
   const fermiMat = new THREE.ShaderMaterial({
     vertexShader: fermiBubbleVertexShader,
     fragmentShader: fermiBubbleFragmentShader,
@@ -267,17 +265,15 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   const southLobe = new THREE.Mesh(lobeGeo, fermiMat);
   southLobe.position.y = -12.5;
   fermiGroup.add(northLobe, southLobe);
-  mwRoot.add(fermiGroup);
+  mwRotator.add(fermiGroup);
 
   // =========================================================================
-  // LEVEL 5: ORION-CYGNUS SPUR & LOCAL BUBBLE (1 unit = 1 ly, zero blue bubble!)
-  // Crisp pinpoint Hipparcos stars + dusty Orion/Perseus/Sagittarius bands matching Orion_Arm.jpg
+  // LEVEL 5: ORION-CYGNUS SPUR & LOCAL BUBBLE (1 unit = 1 ly)
   // =========================================================================
   const localBubbleRoot = new THREE.Group();
   localBubbleRoot.name = 'LocalBubbleRoot';
 
-  // Background Field & Orion / Perseus / Sagittarius Arm Pinpoint Stars (zero bloated blobs!)
-  const bgStarCount = 6400;
+  const bgStarCount = 6200;
   const lbBgPos = new Float32Array(bgStarCount * 3);
   const lbBgCol = new Float32Array(bgStarCount * 3);
   const lbBgSize = new Float32Array(bgStarCount);
@@ -288,19 +284,15 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     let x = 0;
     let z = 0;
     if (bandPick <= 1) {
-      // Orion Spur band horizontally across Sun
       x = gaussianRand(rand) * 1050;
       z = (rand() * 2 - 1) * 5200;
     } else if (bandPick === 2) {
-      // Outer Perseus Arm band
       x = -5600 + gaussianRand(rand) * 900;
       z = (rand() * 2 - 1) * 6500;
     } else if (bandPick === 3) {
-      // Inner Sagittarius Arm band
       x = 4800 + gaussianRand(rand) * 850;
       z = (rand() * 2 - 1) * 6200;
     } else {
-      // Uniform local stellar field
       const r = 8 + Math.pow(rand(), 0.72) * 1400;
       const th = rand() * Math.PI * 2;
       x = Math.cos(th) * r;
@@ -316,8 +308,8 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     lbBgCol[i * 3 + 0] = rgb[0];
     lbBgCol[i * 3 + 1] = rgb[1];
     lbBgCol[i * 3 + 2] = rgb[2];
-    lbBgSize[i] = 0.8 + rand() * 1.45;
-    lbBgAlpha[i] = 0.45 + rand() * 0.4;
+    lbBgSize[i] = 0.75 + rand() * 1.25;
+    lbBgAlpha[i] = 0.44 + rand() * 0.38;
   }
 
   const lbBgGeo = new THREE.BufferGeometry();
@@ -327,10 +319,10 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   lbBgGeo.setAttribute('aAlpha', new THREE.BufferAttribute(lbBgAlpha, 1));
   const lbPointUniforms = {
     uPixelRatio: { value: pixelRatio },
-    uScaleFactor: { value: 45.0 },
+    uScaleFactor: { value: 40.0 },
     uMinSize: { value: 1.0 },
-    uMaxSize: { value: 3.4 },
-    uSharpness: { value: 38.0 },
+    uMaxSize: { value: 3.0 },
+    uSharpness: { value: 42.0 },
     uExposure: { value: 1.0 },
     uGroupOpacity: { value: 1.0 },
   };
@@ -348,7 +340,6 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     )
   );
 
-  // Foreground Airy-Glint Named Landmarks (Hipparcos + Orion_Arm nebulae, crisp [2.5, 6.5] px!)
   const fgList = [...NEARBY_STARS, ...ORION_SPUR_LANDMARKS];
   const fgPos = new Float32Array(fgList.length * 3);
   const fgCol = new Float32Array(fgList.length * 3);
@@ -363,7 +354,7 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
     fgCol[idx * 3 + 0] = c.r;
     fgCol[idx * 3 + 1] = c.g;
     fgCol[idx * 3 + 2] = c.b;
-    fgSize[idx] = 2.6 + (item.luminosity ? Math.min(2.0, item.luminosity * 0.5) : 1.5);
+    fgSize[idx] = 2.4 + (item.luminosity ? Math.min(2.0, item.luminosity * 0.5) : 1.4);
     fgAlpha[idx] = 0.96;
 
     const anchor = new THREE.Object3D();
@@ -379,9 +370,9 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   fgGeo.setAttribute('aAlpha', new THREE.BufferAttribute(fgAlpha, 1));
   const fgUniforms = {
     uPixelRatio: { value: pixelRatio },
-    uScaleFactor: { value: 55.0 },
-    uMinSize: { value: 2.5 },
-    uMaxSize: { value: 6.5 },
+    uScaleFactor: { value: 52.0 },
+    uMinSize: { value: 2.2 },
+    uMaxSize: { value: 6.0 },
     uExposure: { value: 1.0 },
     uGroupOpacity: { value: 1.0 },
   };
@@ -403,11 +394,13 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
   localBubbleRoot.add(sunBeacon);
   if (registerLabel) registerLabel('Sun (Solar System · LSR)', sunBeacon, 'star', 100);
 
+  let wasHollow = false;
+
   return {
     mwRoot,
     localBubbleRoot,
     sunGalacticPos,
-    update(elapsedTime, options = {}) {
+    update(dt, elapsedTime, speedMult, options = {}) {
       const {
         nfwHalo = true,
         hollowCore = false,
@@ -422,8 +415,11 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
       diskUniforms.uHollowCore.value = hollowCore ? 1.0 : 0.0;
       diskUniforms.uNfwHalo.value = nfwHalo ? 1.0 : 0.0;
 
+      // Coherent Lin-Shu Density Wave rotation so stars NEVER shear out of spiral arms!
+      mwRotator.rotation.y += dt * 0.015 * speedMult;
+
       fermiUniforms.uTime.value = elapsedTime;
-      fermiUniforms.uOpacity.value = 0.52 * mwOpacity;
+      fermiUniforms.uOpacity.value = 0.50 * mwOpacity;
       fermiGroup.visible = fermiBubbles;
 
       mwPointUniforms.uExposure.value = exposure;
@@ -438,25 +434,30 @@ export function createMilkyWayAndLocalBubbleRig(registerLabel) {
       const r = (1.65 * (1 - e * e)) / (1 + e * Math.cos(s2Phase));
       s2Star.position.set(Math.cos(s2Phase) * r, Math.sin(s2Phase) * 0.45 * r, Math.sin(s2Phase) * r);
 
-      const mp = mwPosAttr.array;
-      for (let i = 0; i < starCount; i++) {
-        const baseR = sMeta[i * 3 + 0];
-        const baseTh = sMeta[i * 3 + 1];
-        const baseY = sMeta[i * 3 + 2];
-        const speedScale = nfwHalo
-          ? 220.0 / Math.max(baseR, 3.0)
-          : 155.0 / Math.pow(Math.max(baseR, 3.0), 1.45);
-        const th = baseTh + elapsedTime * 0.008 * speedScale;
-        let curR = baseR;
-        if (hollowCore) {
-          const scatterAmp = baseR < 26 ? (26 - baseR) * 0.14 : 1.2;
-          curR += Math.sin(elapsedTime * 1.3 + i * 0.03) * scatterAmp;
+      // Apply radial instability scatter ONLY when Hollow-Core toggle is enabled; reset cleanly when off
+      if (hollowCore || wasHollow) {
+        const mp = mwPosAttr.array;
+        for (let i = 0; i < starCount; i++) {
+          const bx = sBasePos[i * 3 + 0];
+          const by = sBasePos[i * 3 + 1];
+          const bz = sBasePos[i * 3 + 2];
+          if (hollowCore) {
+            const baseR = Math.hypot(bx, bz);
+            const scatter = baseR < 26 ? (26 - baseR) * 0.16 : 1.1;
+            const wave = Math.sin(elapsedTime * 1.4 + i * 0.03) * scatter;
+            const invR = 1.0 / Math.max(0.1, baseR);
+            mp[i * 3 + 0] = bx + bx * invR * wave;
+            mp[i * 3 + 1] = by + Math.cos(elapsedTime * 1.1 + i) * 0.85;
+            mp[i * 3 + 2] = bz + bz * invR * wave;
+          } else {
+            mp[i * 3 + 0] = bx;
+            mp[i * 3 + 1] = by;
+            mp[i * 3 + 2] = bz;
+          }
         }
-        mp[i * 3 + 0] = Math.cos(th) * curR;
-        mp[i * 3 + 1] = baseY + (hollowCore ? Math.cos(elapsedTime * 1.1 + i) * 0.85 : 0);
-        mp[i * 3 + 2] = Math.sin(th) * curR;
+        mwPosAttr.needsUpdate = true;
+        wasHollow = hollowCore;
       }
-      mwPosAttr.needsUpdate = true;
     },
   };
 }
